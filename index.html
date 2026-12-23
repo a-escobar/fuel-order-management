@@ -44,7 +44,11 @@ const FUEL_ICONS  = { Regular:'⛽', Super:'⚡', Diesel:'🔧' };
 // Regular=Yellow, Super=Red, Diesel=Green — uniform throughout the app
 const FUEL_COLORS = { Regular:'#ca8a04', Super:'#dc2626', Diesel:'#059669' };
 const FUEL_LIGHT  = { Regular:'#fef9c3', Super:'#fee2e2', Diesel:'#d1fae5' };
-const SET_COLORS  = { 'Set 1':'#1e3a5f', 'Set 2':'#7c3aed' };
+const SET_COLORS  = { 'Set 1':'#1e3a5f', 'Set 2':'#7c3aed', 'Limones':'#0891b2' };
+// A Juticalpa truck can hand some compartments to Limones. Those compartments are
+// recorded for reference only: they never touch Juticalpa's tanks, sales or forecasts.
+const EXT_SET   = 'Limones';
+const isExtSet  = s => s === EXT_SET;
 const STATION_COLORS = {
   'Puma Juticalpa':'#1e3a5f','Limones':'#7c3aed',
   'Las Delicias':'#db2777','Puma Paz':'#059669'
@@ -195,6 +199,7 @@ function pendingNow(arrivals, station, fuel, setName, asOfDate) {
       if (c.status !== 'pending') continue;
       const f = c.plannedFuel || c.actualFuel;
       const s = c.plannedSet  || c.actualSet;
+      if (isExtSet(s)) continue;               // handed to Limones — not ours
       if (f !== fuel) continue;
       if (isJuta(station) && s !== setName) continue;
       t += c.vol || 0;
@@ -212,6 +217,7 @@ function buildLogView(dailyLog, arrivals) {
     for (const a of list || []) {
       for (const c of a.comps || []) {
         if (c.status !== 'delivered' || !c.deliveredDate || !c.actualFuel) continue;
+        if (isExtSet(c.actualSet) || isExtSet(c.plannedSet)) continue; // Limones comp: no descarga here
         const d = c.deliveredDate;
         derived[station] = derived[station] || {};
         derived[station][d] = derived[station][d] || {};
@@ -1179,15 +1185,19 @@ function CisternaTruckCard({ a, st, isJ, setOpts, fuelOpts, fitOf, setComp, delT
   const total = a.comps.reduce((t,c)=>t+(c.vol||0),0);
   const deliveredCount = a.comps.filter(c=>c.status==='delivered').length;
   const allDone = deliveredCount === a.comps.length;
+  const extGal = a.comps.filter(c=>isExtSet(c.plannedSet)).reduce((t,c)=>t+(c.vol||0),0);
+  const extCount = a.comps.filter(c=>isExtSet(c.plannedSet)).length;
+  const ownCount = a.comps.length - extCount;
   return (
     <div style={{ border:`2px solid ${allDone?'#86efac':'#fcd34d'}`, borderRadius:12, padding:14, marginBottom:14, background:'white' }}>
       <div style={{ display:'flex', alignItems:'center', gap:12, marginBottom:10, flexWrap:'wrap' }}>
         <div style={{ fontWeight:700, fontSize:15, color:'#1e3a5f' }}>🚛 Cisterna {a.cistId}</div>
         <div style={{ fontSize:12, color:'#64748b' }}>Llegó: <strong>{dayLabel(a.arrivalDate)}</strong></div>
         <div style={{ fontSize:12, fontWeight:700, color:allDone?'#059669':'#d97706' }}>
-          {allDone ? '✅ Completa' : `⏳ ${deliveredCount}/${a.comps.length} descargados`}
+          {allDone ? '✅ Completa' : `⏳ ${deliveredCount-extCount}/${ownCount} descargados`}
         </div>
         <div style={{ fontSize:12, color:'#64748b' }}>{fmtG(total)}</div>
+        {extGal>0 && <div style={{ fontSize:12, fontWeight:700, color:SET_COLORS[EXT_SET], background:'#ecfeff', padding:'2px 8px', borderRadius:10 }}>📦 Limones: {fmtG(extGal)} · {st}: {fmtG(total-extGal)}</div>}
         <button onClick={()=>delTruck(a.id)} style={{ ...S.btn, background:'#fee2e2', color:'#dc2626', padding:'4px 10px', fontSize:12, marginLeft:'auto' }}>🗑️ Eliminar</button>
       </div>
 
@@ -1195,10 +1205,11 @@ function CisternaTruckCard({ a, st, isJ, setOpts, fuelOpts, fitOf, setComp, delT
       <div style={{ display:'flex', gap:4, marginBottom:12, flexWrap:'wrap' }}>
         {a.comps.map((c,i) => {
           const f = c.status==='delivered'?c.actualFuel:c.plannedFuel;
-          const bg = f ? FUEL_COLORS[f] : '#cbd5e1';
+          const ext = isExtSet(c.plannedSet);
+          const bg = f ? FUEL_COLORS[f] : (ext ? SET_COLORS[EXT_SET] : '#cbd5e1');
           return (
-            <div key={i} title={`C${i+1}: ${fmtG(c.vol)}`} style={{ flex:c.vol, minWidth:40, background:bg, opacity:c.status==='delivered'?1:0.45, borderRadius:6, padding:'4px 2px', textAlign:'center', color:'white', fontSize:10, fontWeight:700, border:c.status==='delivered'?'2px solid #065f46':'2px dashed #92400e' }}>
-              C{i+1}<div style={{ fontSize:9 }}>{c.vol>=1000?`${c.vol/1000}k`:c.vol}</div>
+            <div key={i} title={`C${i+1}: ${fmtG(c.vol)}${ext?' → Limones':''}`} style={{ flex:c.vol, minWidth:40, background:bg, opacity:c.status==='delivered'?1:0.45, borderRadius:6, padding:'4px 2px', textAlign:'center', color:'white', fontSize:10, fontWeight:700, border:c.status==='delivered'?'2px solid #065f46':'2px dashed #92400e' }}>
+              C{i+1}<div style={{ fontSize:9 }}>{c.vol>=1000?`${c.vol/1000}k`:c.vol}{ext?' · LIM':''}</div>
             </div>
           );
         })}
@@ -1216,8 +1227,28 @@ function CisternaTruckCard({ a, st, isJ, setOpts, fuelOpts, fitOf, setComp, delT
             {a.comps.map((c,idx) => {
               const isPending = c.status==='pending';
               const cap = fitOf(a.id, idx);
+              if (isJ && isExtSet(c.plannedSet)) return (
+                <tr key={idx} className="row-hover" style={{ background:'#ecfeff' }}>
+                  <td style={{ ...S.td, fontWeight:700, color:'#1e3a5f' }}>C{idx+1}</td>
+                  <td style={{ ...S.td, fontWeight:700 }}>{fmt(c.vol)}</td>
+                  <td style={S.td}><span style={{ padding:'3px 8px', borderRadius:6, fontSize:11, fontWeight:700, background:SET_COLORS[EXT_SET], color:'white' }}>📦 Limones</span></td>
+                  <td style={S.td}>
+                    <select style={{ ...S.inputSm, borderColor:SET_COLORS[EXT_SET], minWidth:112 }} value={c.plannedSet} onChange={e=>setComp(a.id,idx,{plannedSet:e.target.value})}>
+                      <option value="">— —</option>{setOpts.map(s=><option key={s} value={s}>{isExtSet(s)?'📦 Limones':s}</option>)}
+                    </select>
+                  </td>
+                  <td style={S.td}>
+                    <select style={{ ...S.inputSm, borderColor:c.plannedFuel?FUEL_COLORS[c.plannedFuel]:'#d1d5db', minWidth:84 }} value={c.plannedFuel} onChange={e=>setComp(a.id,idx,{plannedFuel:e.target.value})}>
+                      <option value="">— —</option>{FUELS.map(f=><option key={f} value={f}>{FUEL_ICONS[f]} {f}</option>)}
+                    </select>
+                  </td>
+                  <td colSpan={5} style={{ ...S.td, textAlign:'left', fontSize:11, color:'#0e7490' }}>
+                    Entregado a Limones · solo como referencia, no afecta niveles, ventas ni pronósticos de {st}.
+                  </td>
+                </tr>
+              );
               return (
-                <tr key={idx} className="row-hover" style={{ background: cap&&!cap.fits?'#fff5f5':isPending?'#fffbeb':'white' }}>
+                <tr key={idx} className="row-hover" style={{ background: cap&&!cap.ext&&!cap.fits?'#fff5f5':isPending?'#fffbeb':'white' }}>
                   <td style={{ ...S.td, fontWeight:700, color:'#1e3a5f' }}>C{idx+1}</td>
                   <td style={{ ...S.td, fontWeight:700 }}>{fmt(c.vol)}</td>
                   <td style={S.td}>
@@ -1233,8 +1264,8 @@ function CisternaTruckCard({ a, st, isJ, setOpts, fuelOpts, fitOf, setComp, delT
                   </td>
                   {isJ && (
                     <td style={S.td}>
-                      <select style={{ ...S.inputSm, borderColor:c.plannedSet?SET_COLORS[c.plannedSet]:'#d1d5db', minWidth:72 }} value={c.plannedSet} onChange={e=>setComp(a.id,idx,{plannedSet:e.target.value})}>
-                        <option value="">— —</option>{setOpts.map(s=><option key={s} value={s}>{s}</option>)}
+                      <select style={{ ...S.inputSm, borderColor:c.plannedSet?SET_COLORS[c.plannedSet]:'#d1d5db', minWidth:112 }} value={c.plannedSet} onChange={e=>setComp(a.id,idx,{plannedSet:e.target.value})}>
+                        <option value="">— —</option>{setOpts.map(s=><option key={s} value={s}>{isExtSet(s)?'📦 Limones':s}</option>)}
                       </select>
                     </td>
                   )}
@@ -1246,7 +1277,7 @@ function CisternaTruckCard({ a, st, isJ, setOpts, fuelOpts, fitOf, setComp, delT
                   {isJ && (
                     <td style={{ ...S.td, opacity:isPending?0.35:1 }}>
                       <select style={{ ...S.inputSm, borderColor:c.actualSet?SET_COLORS[c.actualSet]:'#d1d5db', minWidth:72 }} value={c.actualSet} disabled={isPending} onChange={e=>setComp(a.id,idx,{actualSet:e.target.value})}>
-                        <option value="">— —</option>{setOpts.map(s=><option key={s} value={s}>{s}</option>)}
+                        <option value="">— —</option>{setOpts.filter(s=>!isExtSet(s)).map(s=><option key={s} value={s}>{s}</option>)}
                       </select>
                     </td>
                   )}
@@ -1262,7 +1293,7 @@ function CisternaTruckCard({ a, st, isJ, setOpts, fuelOpts, fitOf, setComp, delT
                     <input type="time" style={{ ...S.inputSm, minWidth:96 }} value={c.deliveredTime||''} disabled={isPending} onChange={e=>setComp(a.id,idx,{deliveredTime:e.target.value})} placeholder="--:--" />
                   </td>
                   <td style={{ ...S.td, minWidth:104 }}>
-                    {cap ? (
+                    {cap && cap.ext ? <span style={{ fontSize:11, color:SET_COLORS[EXT_SET], fontWeight:700 }}>📦 Limones</span> : cap ? (
                       <div><span style={{ fontWeight:700 }}>{cap.fits?'✅':'❌'}</span>
                         <div style={{ fontSize:10, color:cap.fits?'#059669':'#dc2626' }}>{cap.fits?'Cabe':'¡No cabe!'} · {fmt(cap.space)} libre</div>
                         {cap.timed && <div style={{ fontSize:10, color:'#0369a1' }}>~{fmt(cap.sold)} vendidos a esa hora</div>}
@@ -1307,10 +1338,20 @@ function CisternasTab({ config, dailyLog, cisternas, arrivals, setArrivals }) {
   function setComp(id, idx, patch) {
     updateArrival(id, a => {
       const c = a.comps[idx];
+      const wasExt = isExtSet(c.plannedSet);
       Object.assign(c, patch);
+      // Compartment handed to Limones: record it and close it out — nothing else to track
+      if (isExtSet(c.plannedSet)) {
+        c.actualSet = EXT_SET; c.actualFuel = c.plannedFuel;
+        c.status = 'delivered'; c.deliveredDate = a.arrivalDate || getTodayStr(); c.deliveredTime = '';
+        return a;
+      }
+      // Moved back from Limones to a Juticalpa set: it goes back to pending
+      if (wasExt && patch.plannedSet !== undefined) { c.status = 'pending'; c.actualSet = ''; }
       if (isJuta(st)) {
-        if (c.plannedFuel==='Regular') c.plannedSet = 'Set 1';
-        if (c.actualFuel==='Regular')  c.actualSet  = 'Set 1';
+        // A set can only receive the fuels it has a tank for (JUTA_SETS); otherwise fall back to Set 1
+        if (c.plannedFuel && c.plannedSet && !(JUTA_SETS[c.plannedSet]||[]).includes(c.plannedFuel)) c.plannedSet = 'Set 1';
+        if (c.actualFuel  && c.actualSet  && !(JUTA_SETS[c.actualSet] ||[]).includes(c.actualFuel))  c.actualSet  = 'Set 1';
       }
       // While pending, the actual mirrors the plan and there's no delivery date/time
       if (c.status==='pending') { c.actualFuel = c.plannedFuel; c.actualSet = c.plannedSet; c.deliveredDate = null; c.deliveredTime = ''; }
@@ -1331,6 +1372,7 @@ function CisternasTab({ config, dailyLog, cisternas, arrivals, setArrivals }) {
     const c = arr.comps[idx];
     const fuel = c.status==='delivered' ? c.actualFuel : c.plannedFuel;
     const setN = c.status==='delivered' ? c.actualSet  : c.plannedSet;
+    if (isExtSet(c.plannedSet) || isExtSet(setN)) return { ext:true };
     if (!fuel || (isJuta(st) && !setN)) return null;
     const max = getMaxCap(config, st, fuel, isJuta(st)?setN:null);
     if (max === 0) return { fits:true, space:Infinity };
@@ -1364,7 +1406,7 @@ function CisternasTab({ config, dailyLog, cisternas, arrivals, setArrivals }) {
   const pendingTrucks = list.filter(a => a.comps.some(c => c.status==='pending'));
   const doneTrucks    = list.filter(a => a.comps.every(c => c.status==='delivered'));
 
-  const setOpts = isJ ? Object.keys(JUTA_SETS) : [];
+  const setOpts = isJ ? [...Object.keys(JUTA_SETS), EXT_SET] : [];
   const fuelOpts = (setName) => isJ && setName ? (JUTA_SETS[setName]||FUELS) : FUELS;
   const cardProps = { st, isJ, setOpts, fuelOpts, fitOf, setComp, delTruck, updateArrival };
 
