@@ -1,0 +1,45 @@
+rules_version = '2';
+// Firestore rules for pedidos-combustible.
+// Publish these ONLY AFTER the app version with the data protections (schema 2) is live,
+// and keep the same three allowed emails the current rules already have.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isStaff() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in [
+          "CORREO_1@...",   // ← the same emails as in the current rules
+          "CORREO_2@...",
+          "CORREO_3@..."
+        ];
+    }
+
+    match /gasolineras/datos {
+      allow read: if isStaff();
+      // Nobody can delete the database or create a new empty one from the app.
+      allow create, delete: if false;
+      // Each save must: keep the core data, raise the revision by exactly 1 (so an old or
+      // out-of-date copy can't overwrite newer work), never go back to an older app version,
+      // and say who saved.
+      allow update: if isStaff()
+        && request.resource.data.keys().hasAll(['config', 'dailyLog', 'cisternas', 'orderGroups', 'arrivals', 'rev', 'schema'])
+        && request.resource.data.rev == resource.data.get('rev', 0) + 1
+        && request.resource.data.schema is int
+        && request.resource.data.schema >= resource.data.get('schema', 0)
+        && request.resource.data.updatedBy == request.auth.token.email;
+
+      // One copy per day of the data before that day's first save. Can be added, never changed or deleted.
+      match /respaldos/{dia} {
+        allow read: if isStaff();
+        allow create: if isStaff() && dia.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+        allow update, delete: if false;
+      }
+    }
+
+    // Everything else is closed.
+    match /{path=**} {
+      allow read, write: if false;
+    }
+  }
+}
