@@ -1224,21 +1224,29 @@ function TruckDetail({ a, st, config, dailyLog, arrivals, ops, showRepay, goFlet
 // ═══════════════════════════════════════════════════════════
 function LoansTab({ arrivals, loans, setLoans, cisternas, prefill, clearPrefill }) {
   const { moves, balance } = useMemo(() => computeLoans(arrivals, loans), [arrivals, loans]);
-  const blank = { type:'dinero', date:getTodayStr(), fuel:'Super', gal:'', amount:'', price:'', cistId:FLETE_CIST, movedGal:String(sum(cisternas[FLETE_CIST]||[])), note:'', arrivalId:null };
+  // Freight is charged per gallon moved; the last rate and fuel price used are offered again
+  const lastF = (loans||[]).filter(l => l.type === 'flete' && l.rate).slice(-1)[0] || {};
+  const blank = { type:'dinero', rate:String(lastF.rate ?? ''), date:getTodayStr(), fuel:'Super', gal:'', amount:'', price:'', cistId:FLETE_CIST, movedGal:String(sum(cisternas[FLETE_CIST]||[])), note:'', arrivalId:null };
   const [form, setForm] = useState(blank);
   const [page, setPage] = useState(0);
   useEffect(() => {
     if (!prefill) return;
-    setForm({ ...blank, type:'flete', date:prefill.arrivalDate, cistId:prefill.cistId, movedGal:String(sum(prefill.comps.filter(c => !isExtSet(c.plannedSet)).map(c => c.vol))), arrivalId:prefill.id }); clearPrefill();
+    setForm({ ...blank, type:'flete', price:String(lastF.price ?? ''), date:prefill.arrivalDate, cistId:prefill.cistId, movedGal:String(sum(prefill.comps.filter(c => !isExtSet(c.plannedSet)).map(c => c.vol))), arrivalId:prefill.id }); clearPrefill();
   }, [prefill]);
-  const set = p => setForm(f => { const n = { ...f, ...p }; if (('amount' in p || 'price' in p) && +n.amount > 0 && +n.price > 0) n.gal = String(Math.round(n.amount / n.price)); return n; });
+  const set = p => setForm(f => {
+    const n = { ...f, ...p };
+    if (p.type) { n.amount = ''; n.gal = ''; n.price = p.type === 'flete' ? String(lastF.price ?? '') : ''; }
+    if (n.type === 'flete' && ['type','movedGal','rate','price','cistId'].some(k => k in p)) n.amount = +n.movedGal > 0 && +n.rate > 0 ? String(Math.round(n.movedGal * n.rate * 100) / 100) : '';
+    if (['type','movedGal','rate','price','amount','cistId'].some(k => k in p) && (n.type === 'flete' || +n.price > 0)) n.gal = +n.amount > 0 && +n.price > 0 ? String(Math.round(n.amount / n.price)) : '';
+    return n;
+  });
   const gal = +form.gal || 0, flete = form.type === 'flete', dup = flete && form.arrivalId && (loans||[]).some(l => l.arrivalId === form.arrivalId);
   function save() {
     if (gal <= 0) { notify('Escriba los galones que se descuentan del préstamo.'); return; }
     const m = { id:'ln_' + Date.now().toString(36), date:form.date, fuel:form.fuel, gal, amount: form.amount==='' ? null : +form.amount, note:form.note.trim(), type:form.type };
     if (+form.price > 0) m.price = +form.price;
-    if (flete) { m.cistId = form.cistId; m.movedGal = +form.movedGal || 0; if (form.arrivalId) m.arrivalId = form.arrivalId; }
-    setLoans(p => [ ...(p||[]), m ]); setForm({ ...blank, type:form.type }); setPage(0);
+    if (flete) { m.cistId = form.cistId; m.movedGal = +form.movedGal || 0; if (+form.rate > 0) m.rate = +form.rate; if (form.arrivalId) m.arrivalId = form.arrivalId; }
+    setLoans(p => [ ...(p||[]), m ]); setForm({ ...blank, type:form.type, rate:form.rate, price: flete ? form.price : '' }); setPage(0);
     notify(`${flete?'Flete':'Pago'} registrado: ${fmt(gal)} gal de ${m.fuel}.`, () => setLoans(p => p.filter(x => x.id !== m.id)));
   }
   const del = m => askYes(`¿Borrar este ${m.type==='flete'?'flete':'pago en dinero'} de ${fmt(m.gal)} gal?`, () => setLoans(p => (p||[]).filter(x => x.id !== m.id)), 'Sí, borrar');
@@ -1268,9 +1276,9 @@ function LoansTab({ arrivals, loans, setLoans, cisternas, prefill, clearPrefill 
             {F('Combustible que se descuenta', <select className="in" aria-label="Combustible que se descuenta" value={form.fuel} onChange={e=>set({ fuel:e.target.value })}>{FUELS.map(f => <option key={f}>{f}</option>)}</select>)}
             {flete && F('Cisterna que prestaron', <select className="in" aria-label="Cisterna que prestaron" value={form.cistId} onChange={e=>set({ cistId:e.target.value, movedGal:String(sum(cisternas[e.target.value]||[])) })}>{Object.keys(cisternas).map(id => <option key={id}>{id}</option>)}</select>)}
             {flete && F('Galones nuestros que movió', num('movedGal', 'Galones nuestros que movió'))}
-            {F(flete ? 'Valor del flete (L)' : 'Monto (L)', num('amount', flete ? 'Valor del flete' : 'Monto'))}
-            {F('Precio por galón (L)', num('price', 'Precio por galón'))}
-            <div style={{ gridColumn:'1 / -1' }}>{F('Galones que se descuentan', <input className="in num" style={{ fontWeight:700 }} type="number" min="0" aria-label="Galones que se descuentan" value={form.gal} onWheel={e=>e.target.blur()} onChange={e=>setForm(f=>({ ...f, gal:e.target.value }))} />)}<span className="mut small">Se calcula con valor ÷ precio, o escríbalo directo.</span></div>
+            {flete ? F('Flete por galón movido (L)', num('rate', 'Flete por galón movido')) : F('Monto (L)', num('amount', 'Monto'))}
+            {F('Precio del combustible (L/gal)', num('price', 'Precio por galón'))}
+            <div style={{ gridColumn:'1 / -1' }}>{F('Galones que se descuentan', <input className="in num" style={{ fontWeight:700 }} type="number" min="0" aria-label="Galones que se descuentan" value={form.gal} onWheel={e=>e.target.blur()} onChange={e=>setForm(f=>({ ...f, gal:e.target.value }))} />)}<span className="mut small">{flete && +form.amount > 0 ? `${fmt(+form.movedGal)} gal × L ${form.rate} = L ${fmt(+form.amount)}${+form.price > 0 ? ` ÷ L ${form.price}` : ''}` : flete ? 'Galones movidos × flete ÷ precio, o escríbalo directo.' : 'Monto ÷ precio, o escríbalo directo.'}</span></div>
             <div style={{ gridColumn:'1 / -1' }}>{F('Nota', <input className="in" aria-label="Nota" value={form.note} onChange={e=>set({ note:e.target.value })} placeholder={flete?'Ej.: viaje desde la terminal':'Ej.: transferencia BAC'} />)}</div>
           </div>
           {dup && <div className="note" style={{ marginTop:8 }}>Esta cisterna ya tiene un flete registrado.</div>}
