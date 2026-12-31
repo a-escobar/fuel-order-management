@@ -187,33 +187,15 @@ This is set by the operator after each delivery to indicate which truck is comin
 
 ## 7. App Features (Current Tabs)
 
-### Tab 1 — Registro Diario
-- Enter morning tank levels for each station
-- Record incoming deliveries structured by cistern compartments
-- Real-time capacity validation: each compartment assignment is checked against available tank space before committing
-- Set "next cisterna" for each station
+One station selector (Puma Juticalpa / Las Delicias) is shared by every page. On a computer each page fits one screen: compact tables, detail panels, and paging instead of long lists.
 
-### Tab 2 — Pronóstico 3 Días
-- 3-day forward projection per fuel type and set
-- Editable estimated sales per day
-- Holiday override toggle to substitute last year's data
-- Shows projected level at delivery time
-
-### Tab 3 — Planear Pedido
-- Compartment allocation: assign each compartment to a station, set, and fuel type
-- Auto-optimize button (suggests allocations to maximize fill without overflowing)
-- Manual override of any assignment
-- Defaults to the "next cisterna" from the daily log
-- Validates that all assignments respect tank capacity at delivery time
-
-### Tab 4 — Historial
-- View 7 / 14 / 30 day sales history per station per fuel type
-- Used to verify forecasts and identify anomalies
-
-### Tab 5 — Configuración
-- Tank capacities per station / set / fuel
-- Cistern compartment management (add/edit/remove cisternas)
-- User access list management (emails allowed in Firestore rules)
+- **Niveles y descargas** (was Registro Diario): morning levels and yesterday's sale per tank; cisternas unloaded that day, planned for that day, and pending. Trucks can be unloaded from here. Warns when a level rose with no descarga recorded.
+- **Cisternas**: Planeadas para llegar hoy / Pendientes por descargar / Próximos días / Descargadas (`truckStage`). One destination and one fuel per compartment; correcting the tank after unloading keeps the plan in `plannedSet`. "Llegó" on an early truck sets the real date and keeps `plannedDate`.
+- **Pronóstico**: all tanks in one table, editable sales per tank and day (`forecastPlan[station].overrides[date]["Set 1_Regular"]`).
+- **Planear pedido**: tank needs, compartment allocation, order by arrival day. Uses the same `projectTank()` as Pronóstico. No recommendation without today's level.
+- **Ventas** (was Historial): sales by day and tank, 14 days per page; morning levels as a separate view. A sale is unknown (not 0) when the level rose more than `RISE_TOL` gal with no descarga.
+- **Préstamos**: what Las Delicias owes per fuel. Paid in money or freight (`type:'flete'`: gallons moved × `rate` ÷ `price` = `gal`), besides fuel repayments set in Cisternas.
+- **Configuración**: tank capacities, minimum/ideal %, cisternas.
 
 ---
 
